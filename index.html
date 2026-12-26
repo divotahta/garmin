@@ -79,6 +79,7 @@ button:disabled{opacity:.4}
   </ol>
   <button class="main" id="go">Nyalakan kamera</button>
   <p id="error" role="alert" hidden></p>
+  <p id="offline" role="status"></p>
 </main>
 
 <section id="camera" hidden>
@@ -214,28 +215,73 @@ async function press() {
   }
 }
 
-async function capture() {
+/* Foto diminta langsung ke kamera pada ukuran terbesar. Ukuran harus disebut,
+   karena tanpa itu Safari memilih yang paling kecil. */
+async function cameraPhoto() {
+  if (!('ImageCapture' in window)) return null;
+  try {
+    const taker = new ImageCapture(stream.getVideoTracks()[0]);
+    const {imageWidth, imageHeight} = await limit(taker.getPhotoCapabilities(), 2000);
+    const size = imageWidth?.max && imageHeight?.max ? {imageWidth: imageWidth.max, imageHeight: imageHeight.max} : {};
+    const blob = await limit(taker.takePhoto(size), 5000);
+    return {blob, ...await inspect(blob)};
+  } catch { return null; }
+}
+const limit = (job, ms) => Promise.race([job, wait(ms).then(() => { throw new Error('timeout'); })]);
+
+function inspect(blob) {
+  return new Promise((done, fail) => {
+    const img = new Image(), url = URL.createObjectURL(blob);
+    img.onload = () => {
+      const {naturalWidth: w, naturalHeight: h} = img;
+      const thumb = thumbOf(img, w, h);
+      URL.revokeObjectURL(url);
+      done({w, h, thumb});
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); fail(new Error('decode')); };
+    img.src = url;
+  });
+}
+
+async function videoFrame() {
   const w = video.videoWidth, h = video.videoHeight;
-  if (!w) return;
   const canvas = document.createElement('canvas');
   canvas.width = w; canvas.height = h;
   canvas.getContext('2d').drawImage(video, 0, 0);
+  const thumb = thumbOf(canvas, w, h);
+  const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', .97));
+  canvas.width = canvas.height = 0; // Safari lambat melepas memori kanvas besar
+  return blob && {blob, w, h, thumb};
+}
+
+async function capture() {
+  if (!video.videoWidth) return;
   $('flash').classList.add('on');
   setTimeout(() => $('flash').classList.remove('on'), 60);
-  const thumb = thumbOf(canvas);
-  const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', .95));
-  canvas.width = canvas.height = 0; // Safari lambat melepas memori kanvas besar
-  if (!blob) { tellWatch('Gagal, ulangi'); return; }
-  const photo = {id: Date.now(), blob, thumb, picked: false};
+  switching = true; // audio bisa terhenti sesaat ketika kamera mengambil foto
+  let shot, direct = false;
+  try {
+    shot = await cameraPhoto();
+    direct = !!shot && shot.w * shot.h >= video.videoWidth * video.videoHeight;
+    if (!direct) shot = await videoFrame() || shot;
+  } finally {
+    video.play().catch(() => {});
+    keepAlive();
+    setTimeout(() => switching = false, 700);
+  }
+  if (!shot) { tellWatch('Gagal, ulangi'); return; }
+  const photo = {id: Date.now(), blob: shot.blob, thumb: shot.thumb, picked: false};
   photos.push(photo);
   store(photo);
+  const mp = (shot.w * shot.h / 1e6).toFixed(1).replace('.', ',');
+  $('size').textContent = `${mp} MP, ${direct ? 'foto kamera' : 'dari video'}`;
   tellWatch('Foto ' + photos.length + ' OK');
   showCount();
 }
-function thumbOf(source) {
-  const c = document.createElement('canvas'), side = Math.min(source.width, source.height);
+function thumbOf(source, w, h) {
+  const c = document.createElement('canvas'), side = Math.min(w, h);
   c.width = c.height = 240;
-  c.getContext('2d').drawImage(source, (source.width - side) / 2, (source.height - side) / 2, side, side, 0, 0, 240, 240);
+  c.getContext('2d').drawImage(source, (w - side) / 2, (h - side) / 2, side, side, 0, 0, 240, 240);
   return c.toDataURL('image/jpeg', .7);
 }
 function showCount() {
@@ -257,14 +303,14 @@ async function store({id, blob, thumb}) {
   if (!db) return;
   try {
     const data = await blob.arrayBuffer();
-    db.transaction('photos', 'readwrite').objectStore('photos').put({id, data, thumb});
+    db.transaction('photos', 'readwrite').objectStore('photos').put({id, data, thumb, type: blob.type});
   } catch {}
 }
 openDb.then(d => {
   if (!d) return;
   const r = d.transaction('photos').objectStore('photos').getAll();
   r.onsuccess = () => {
-    const old = r.result.map(p => ({id: p.id, thumb: p.thumb, picked: false, blob: new Blob([p.data], {type: 'image/jpeg'})}));
+    const old = r.result.map(p => ({id: p.id, thumb: p.thumb, picked: false, blob: new Blob([p.data], {type: p.type || 'image/jpeg'})}));
     photos.unshift(...old);
     showCount();
   };
@@ -337,7 +383,7 @@ $('auto').onclick = () => {
 $('open').onclick = () => { stopAuto(); $('note').textContent = ''; $('gallery').hidden = false; drawGallery(); };
 $('close').onclick = () => { photos.forEach(p => p.picked = false); $('gallery').hidden = true; keepAlive(); };
 $('save').onclick = async () => {
-  const files = picked().map(p => new File([p.blob], `cekrek-${p.id}.jpg`, {type: 'image/jpeg'}));
+  const files = picked().map(p => new File([p.blob], `cekrek-${p.id}.${/hei[cf]/.test(p.blob.type) ? 'heic' : 'jpg'}`, {type: p.blob.type || 'image/jpeg'}));
   if (navigator.canShare?.({files})) {
     try { await navigator.share({files}); $('note').textContent = 'Selesai. Cek hasilnya di aplikasi Foto.'; }
     catch (e) { if (e.name !== 'AbortError') $('note').textContent = 'Gagal menyimpan. Pilih lebih sedikit foto, lalu coba lagi.'; }
@@ -360,6 +406,14 @@ $('remove').onclick = async () => {
   }
   showCount(); drawGallery();
 };
+
+/* sw.js menyimpan halaman ini di HP supaya bisa dibuka tanpa internet. */
+if ('serviceWorker' in navigator && isSecureContext) {
+  navigator.serviceWorker.register('sw.js')
+    .then(() => navigator.serviceWorker.ready)
+    .then(() => $('offline').textContent = 'Siap dipakai tanpa internet.')
+    .catch(() => $('offline').textContent = 'Mode tanpa internet belum aktif: file sw.js belum ada di hosting.');
+}
 
 document.addEventListener('visibilitychange', async () => {
   if (document.hidden) return stopAuto();
