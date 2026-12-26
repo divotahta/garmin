@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0b0c">
+<title>Cekrek</title>
+<style>
+:root{color-scheme:dark;--bg:#0b0b0c;--ink:#fff;--soft:#b9b9bf;--panel:#1d1d20;--hot:#ffd21f}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,system-ui,sans-serif;overflow:hidden}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer;touch-action:manipulation}
+button:focus-visible{outline:3px solid var(--hot);outline-offset:3px}
+button:disabled{opacity:.4}
+.main{background:var(--hot);color:#111;font-weight:650;border-radius:14px;min-height:52px;padding:0 22px}
+
+#start{height:100%;overflow:auto;display:flex;flex-direction:column;justify-content:center;gap:18px;max-width:460px;margin:auto;padding:calc(24px + env(safe-area-inset-top)) 24px calc(24px + env(safe-area-inset-bottom))}
+#start h1{font-size:44px;line-height:1.05;margin:0}
+#start p{margin:0;color:var(--soft)}
+#start ol{margin:0;padding-left:22px}
+#start li{margin:8px 0}
+#error{color:#ff9d8f!important}
+
+#camera{position:fixed;inset:0;display:flex;flex-direction:column}
+#view{position:relative;flex:1;overflow:hidden;background:#000}
+#video{width:100%;height:100%;object-fit:contain;display:block}
+#video.mirror{transform:scaleX(-1)}
+#count{position:absolute;inset:0;display:grid;place-items:center;font-size:150px;font-weight:700;text-shadow:0 2px 24px #000a;pointer-events:none}
+#flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .35s}
+#flash.on{opacity:.9;transition:none}
+#top{display:flex;justify-content:space-between;gap:12px;padding:calc(10px + env(safe-area-inset-top)) 16px 10px;font-size:14px}
+#watch{color:var(--soft)}
+#watch.ok{color:var(--hot);font-weight:600}
+#size{color:var(--soft);white-space:nowrap}
+#bottom{padding:12px 20px calc(16px + env(safe-area-inset-bottom))}
+#modes{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-bottom:14px}
+#modes button{min-height:44px;padding:0 14px;border-radius:22px;background:var(--panel);font-size:14px}
+#modes button[aria-pressed=true]{background:var(--hot);color:#111;font-weight:600}
+#shoot{display:grid;grid-template-columns:1fr auto 1fr;align-items:center}
+#open{width:56px;height:56px;border-radius:12px;background:var(--panel) center/cover;font-weight:600;text-shadow:0 1px 4px #000}
+#shutter{width:76px;height:76px;border-radius:50%;background:#fff;border:5px solid var(--bg);box-shadow:0 0 0 4px #fff}
+#shutter:active{transform:scale(.93)}
+#flip{justify-self:end;min-height:44px;padding:0 14px;border-radius:22px;background:var(--panel);font-size:14px}
+
+#gallery{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column}
+#gallery header,#gallery footer{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px}
+#gallery header{padding-top:calc(12px + env(safe-area-inset-top))}
+#gallery footer{padding-bottom:calc(16px + env(safe-area-inset-bottom))}
+#gallery h2{font-size:20px;margin:0}
+#gallery header button,#remove{min-height:44px;padding:0 6px}
+#save{flex:1}
+#grid{flex:1;overflow:auto;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;align-content:start}
+#grid button{position:relative;aspect-ratio:1;background:#222 center/cover}
+#grid button[aria-pressed=true]::after{content:"✓";position:absolute;right:6px;bottom:6px;width:26px;height:26px;border-radius:50%;background:var(--hot);color:#111;font-weight:700;line-height:26px}
+#note{margin:0;padding:0 16px;color:var(--soft);font-size:14px}
+@media(orientation:landscape) and (max-height:520px){
+  #camera{flex-direction:row}
+  #top{position:absolute;z-index:1;left:env(safe-area-inset-left);right:220px;text-shadow:0 1px 4px #000}
+  #bottom{width:210px;display:flex;flex-direction:column;justify-content:center}
+  #count{font-size:110px}
+  #shoot{grid-template-columns:1fr 1fr;gap:14px;justify-items:center}
+  #shutter{grid-column:1/-1;grid-row:1}
+  #flip{justify-self:center}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+
+<main id="start">
+  <h1>Cekrek</h1>
+  <p>Kamera iPhone yang dijepret dari kontrol musik jam Garmin. Tanpa watermark dan tanpa iklan. Foto hanya tersimpan di HP ini.</p>
+  <ol>
+    <li>Tutup aplikasi musik lain, lalu nyalakan kamera di bawah.</li>
+    <li>Di jam, buka kontrol musik.</li>
+    <li>Tekan <b>play/pause</b> atau <b>lagu berikutnya</b> untuk memotret.</li>
+  </ol>
+  <button class="main" id="go">Nyalakan kamera</button>
+  <p id="error" role="alert" hidden></p>
+</main>
+
+<section id="camera" hidden>
+  <div id="top"><span id="watch" role="status">Jam: menunggu tombol pertama</span><span id="size"></span></div>
+  <div id="view">
+    <video id="video" playsinline muted autoplay></video>
+    <div id="count" aria-live="assertive"></div>
+    <div id="flash"></div>
+  </div>
+  <div id="bottom">
+    <div id="modes">
+      <button data-timer="0" aria-pressed="true">Langsung</button>
+      <button data-timer="3" aria-pressed="false">3 dtk</button>
+      <button data-timer="10" aria-pressed="false">10 dtk</button>
+      <button id="auto" aria-pressed="false">Otomatis 5 dtk</button>
+    </div>
+    <div id="shoot">
+      <button id="open" aria-label="Buka hasil foto">0</button>
+      <button id="shutter" aria-label="Ambil foto"></button>
+      <button id="flip">Balik</button>
+    </div>
+  </div>
+</section>
+
+<section id="gallery" hidden>
+  <header><h2 id="total"></h2><button id="close">Kembali</button></header>
+  <div id="grid"></div>
+  <p id="note" role="status"></p>
+  <footer><button id="remove">Hapus</button><button class="main" id="save">Simpan ke Foto</button></footer>
+</section>
+
+<audio id="audio" loop playsinline></audio>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const video = $('video'), audio = $('audio');
+const photos = [];            // {id, blob, thumb, picked}
+let stream, facing = 'environment', timer = 0, counting = false, switching = false;
+let autoId = 0, lastPress = 0, db, wakeLock, removeArmed = false;
+
+/* iOS hanya meneruskan tombol musik ke halaman yang sedang memutar audio,
+   jadi halaman memutar nada yang terlalu pelan untuk didengar. */
+function quietWav() {
+  const rate = 8000, n = rate * 30, v = new DataView(new ArrayBuffer(44 + n * 2));
+  const text = (at, s) => [...s].forEach((c, i) => v.setUint8(at + i, c.charCodeAt(0)));
+  text(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); text(8, 'WAVEfmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true);
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  text(36, 'data'); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, i % 80 < 40 ? 2 : -2, true);
+  return new Blob([v], {type: 'audio/wav'});
+}
+audio.src = URL.createObjectURL(quietWav());
+
+/* Judul "lagu" ini ikut tampil di kontrol musik jam. */
+function tellWatch(title) {
+  if (!('mediaSession' in navigator)) return;
+  navigator.mediaSession.metadata = new MediaMetadata({title, artist: 'Cekrek'});
+  navigator.mediaSession.playbackState = 'playing';
+}
+
+/* iOS mengabaikan handler yang didaftarkan sebelum audio berjalan. */
+function listenToWatch() {
+  if (!('mediaSession' in navigator)) return;
+  for (const action of ['play', 'pause', 'nexttrack', 'previoustrack'])
+    try { navigator.mediaSession.setActionHandler(action, fromWatch); } catch {}
+}
+audio.addEventListener('playing', listenToWatch);
+
+/* Sebagian versi iOS langsung menghentikan audio tanpa memanggil handler. */
+audio.addEventListener('pause', () => {
+  if (!stream || switching || document.hidden) return;
+  fromWatch();
+});
+
+function fromWatch() {
+  keepAlive();
+  const now = Date.now();
+  if (now - lastPress < 800) return;
+  lastPress = now;
+  $('watch').textContent = 'Jam: terhubung';
+  $('watch').className = 'ok';
+  press();
+}
+function keepAlive() {
+  if (audio.paused) audio.play().catch(() => {});
+}
+
+async function openCamera() {
+  switching = true;
+  try {
+    stream?.getTracks().forEach(t => t.stop());
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: {facingMode: facing, width: {ideal: 4032}, height: {ideal: 3024}}
+    });
+    video.srcObject = stream;
+    video.classList.toggle('mirror', facing === 'user');
+    await video.play();
+    showSize();
+  } finally {
+    keepAlive();
+    setTimeout(() => switching = false, 700);
+  }
+}
+function showSize() {
+  if (video.videoWidth) $('size').textContent = video.videoWidth + ' × ' + video.videoHeight;
+}
+video.addEventListener('resize', showSize);
+
+async function stayAwake() {
+  try { wakeLock = await navigator.wakeLock.request('screen'); } catch {}
+}
+
+const wait = ms => new Promise(r => setTimeout(r, ms));
+
+async function press() {
+  if (counting || !stream) return;
+  counting = true;
+  try {
+    for (let s = timer; s > 0; s--) {
+      $('count').textContent = s;
+      tellWatch(s + '...');
+      await wait(1000);
+    }
+    $('count').textContent = '';
+    await capture();
+  } finally {
+    $('count').textContent = '';
+    counting = false;
+  }
+}
+
+async function capture() {
+  const w = video.videoWidth, h = video.videoHeight;
+  if (!w) return;
+  const canvas = document.createElement('canvas');
+  canvas.width = w; canvas.height = h;
+  canvas.getContext('2d').drawImage(video, 0, 0);
+  $('flash').classList.add('on');
+  setTimeout(() => $('flash').classList.remove('on'), 60);
+  const thumb = thumbOf(canvas);
+  const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', .95));
+  canvas.width = canvas.height = 0; // Safari lambat melepas memori kanvas besar
+  if (!blob) { tellWatch('Gagal, ulangi'); return; }
+  const photo = {id: Date.now(), blob, thumb, picked: false};
+  photos.push(photo);
+  store(photo);
+  tellWatch('Foto ' + photos.length + ' OK');
+  showCount();
+}
+function thumbOf(source) {
+  const c = document.createElement('canvas'), side = Math.min(source.width, source.height);
+  c.width = c.height = 240;
+  c.getContext('2d').drawImage(source, (source.width - side) / 2, (source.height - side) / 2, side, side, 0, 0, 240, 240);
+  return c.toDataURL('image/jpeg', .7);
+}
+function showCount() {
+  $('open').textContent = photos.length;
+  $('open').style.backgroundImage = photos.length ? `url(${photos.at(-1).thumb})` : '';
+}
+
+/* Foto dicadangkan di HP supaya tidak hilang kalau Safari memuat ulang halaman. */
+const openDb = new Promise(done => {
+  try {
+    const r = indexedDB.open('cekrek', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('photos', {keyPath: 'id'});
+    r.onsuccess = () => done(r.result);
+    r.onerror = () => done(null);
+  } catch { done(null); }
+});
+async function store({id, blob, thumb}) {
+  db = await openDb;
+  if (!db) return;
+  try {
+    const data = await blob.arrayBuffer();
+    db.transaction('photos', 'readwrite').objectStore('photos').put({id, data, thumb});
+  } catch {}
+}
+openDb.then(d => {
+  if (!d) return;
+  const r = d.transaction('photos').objectStore('photos').getAll();
+  r.onsuccess = () => {
+    const old = r.result.map(p => ({id: p.id, thumb: p.thumb, picked: false, blob: new Blob([p.data], {type: 'image/jpeg'})}));
+    photos.unshift(...old);
+    showCount();
+  };
+});
+
+const picked = () => { const p = photos.filter(x => x.picked); return p.length ? p : photos; };
+function drawGallery() {
+  removeArmed = false;
+  const some = photos.some(p => p.picked), n = picked().length;
+  $('total').textContent = photos.length ? photos.length + ' foto' : 'Belum ada foto';
+  $('save').textContent = some ? `Simpan ${n} foto` : 'Simpan semua';
+  $('remove').textContent = some ? `Hapus ${n}` : 'Hapus semua';
+  $('save').disabled = $('remove').disabled = !photos.length;
+  $('grid').replaceChildren(...photos.map((p, i) => {
+    const b = document.createElement('button');
+    b.style.backgroundImage = `url(${p.thumb})`;
+    b.setAttribute('aria-label', 'Foto ' + (i + 1));
+    b.setAttribute('aria-pressed', p.picked);
+    b.onclick = () => { p.picked = !p.picked; drawGallery(); };
+    return b;
+  }));
+}
+
+$('go').onclick = async () => {
+  $('error').hidden = true;
+  $('go').disabled = true;
+  audio.play().catch(() => {}); // harus dipanggil langsung dari ketukan
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) throw {name: 'NoHttps'};
+    await openCamera();
+    $('start').hidden = true;
+    $('camera').hidden = false;
+    tellWatch('Siap memotret');
+    stayAwake();
+  } catch (e) {
+    audio.pause();
+    $('error').textContent = {
+      NotAllowedError: 'Izin kamera ditolak. Di Safari, buka menu di kolom alamat, pilih Pengaturan Situs Web, lalu izinkan Kamera.',
+      NoHttps: 'Kamera hanya bisa dipakai lewat alamat https. Buka halaman ini dari alamat hosting Anda di Safari.',
+      NotFoundError: 'Kamera tidak ditemukan di perangkat ini.',
+      NotReadableError: 'Kamera sedang dipakai aplikasi lain. Tutup aplikasi itu, lalu coba lagi.'
+    }[e.name] || 'Kamera gagal dibuka. Muat ulang halaman, lalu coba lagi.';
+    $('error').hidden = false;
+  }
+  $('go').disabled = false;
+};
+
+$('shutter').onclick = () => { keepAlive(); press(); };
+$('flip').onclick = async () => {
+  if (counting || switching) return;
+  const before = facing;
+  facing = facing === 'user' ? 'environment' : 'user';
+  try { await openCamera(); }
+  catch { facing = before; await openCamera().catch(() => {}); }
+};
+for (const b of document.querySelectorAll('[data-timer]')) b.onclick = () => {
+  timer = +b.dataset.timer;
+  document.querySelectorAll('[data-timer]').forEach(x => x.setAttribute('aria-pressed', x === b));
+};
+function stopAuto() {
+  clearInterval(autoId); autoId = 0;
+  $('auto').setAttribute('aria-pressed', false);
+}
+$('auto').onclick = () => {
+  if (autoId) return stopAuto();
+  autoId = setInterval(() => { if (!counting) { counting = true; capture().finally(() => counting = false); } }, 5000);
+  $('auto').setAttribute('aria-pressed', true);
+};
+
+$('open').onclick = () => { stopAuto(); $('note').textContent = ''; $('gallery').hidden = false; drawGallery(); };
+$('close').onclick = () => { photos.forEach(p => p.picked = false); $('gallery').hidden = true; keepAlive(); };
+$('save').onclick = async () => {
+  const files = picked().map(p => new File([p.blob], `cekrek-${p.id}.jpg`, {type: 'image/jpeg'}));
+  if (navigator.canShare?.({files})) {
+    try { await navigator.share({files}); $('note').textContent = 'Selesai. Cek hasilnya di aplikasi Foto.'; }
+    catch (e) { if (e.name !== 'AbortError') $('note').textContent = 'Gagal menyimpan. Pilih lebih sedikit foto, lalu coba lagi.'; }
+    return;
+  }
+  for (const f of files) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(f); a.download = f.name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    await wait(300);
+  }
+  $('note').textContent = 'Foto diunduh.';
+};
+$('remove').onclick = async () => {
+  if (!removeArmed) { removeArmed = true; $('remove').textContent = 'Yakin hapus?'; return; }
+  const gone = [...picked()], d = await openDb;
+  for (const p of gone) {
+    photos.splice(photos.indexOf(p), 1);
+    d?.transaction('photos', 'readwrite').objectStore('photos').delete(p.id);
+  }
+  showCount(); drawGallery();
+};
+
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden) return stopAuto();
+  if (!stream) return;
+  stayAwake();
+  if (stream.getVideoTracks()[0]?.readyState !== 'live') await openCamera().catch(() => {});
+  else { video.play().catch(() => {}); keepAlive(); }
+});
+}
+</script>
+</body>
+</html>
