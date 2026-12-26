@@ -24,8 +24,8 @@ button:disabled{opacity:.4}
 #error{color:#ff9d8f!important}
 
 #camera{position:fixed;inset:0;display:flex;flex-direction:column}
-#view{position:relative;flex:1;overflow:hidden;background:#000}
-#video{width:100%;height:100%;object-fit:contain;display:block}
+#view{position:relative;flex:1;overflow:hidden;background:#000;display:grid;place-items:center}
+#video{width:100%;height:100%;object-fit:cover;display:block}
 #video.mirror{transform:scaleX(-1)}
 #count{position:absolute;inset:0;display:grid;place-items:center;font-size:150px;font-weight:700;text-shadow:0 2px 24px #000a;pointer-events:none}
 #flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .35s}
@@ -58,7 +58,8 @@ button:disabled{opacity:.4}
 @media(orientation:landscape) and (max-height:520px){
   #camera{flex-direction:row}
   #top{position:absolute;z-index:1;left:env(safe-area-inset-left);right:220px;text-shadow:0 1px 4px #000}
-  #bottom{width:210px;display:flex;flex-direction:column;justify-content:center}
+  #modes button{padding:0 11px}
+  #bottom{width:210px;padding:8px 10px;display:flex;flex-direction:column;justify-content:center}
   #count{font-size:110px}
   #shoot{grid-template-columns:1fr 1fr;gap:14px;justify-items:center}
   #shutter{grid-column:1/-1;grid-row:1}
@@ -95,6 +96,7 @@ button:disabled{opacity:.4}
       <button data-timer="3" aria-pressed="false">3 dtk</button>
       <button data-timer="10" aria-pressed="false">10 dtk</button>
       <button id="auto" aria-pressed="false">Otomatis 5 dtk</button>
+      <button id="ratio" aria-label="Ganti rasio foto">Rasio 9:16</button>
     </div>
     <div id="shoot">
       <button id="open" aria-label="Buka hasil foto">0</button>
@@ -196,6 +198,37 @@ async function stayAwake() {
   try { wakeLock = await navigator.wakeLock.request('screen'); } catch {}
 }
 
+/* Sensor iPhone berbentuk 4:3; rasio lain didapat dengan memotong bagian tepi. */
+const ratios = {'9:16': 9 / 16, '3:4': 3 / 4, '1:1': 1, '4:3': 4 / 3, '16:9': 16 / 9};
+let ratio = '9:16';
+try { if (localStorage.ratio in ratios) ratio = localStorage.ratio; } catch {}
+
+function cropOf(w, h) {
+  const want = ratios[ratio];
+  if (Math.abs(w / h / want - 1) < .01) return {x: 0, y: 0, w, h, same: true};
+  const cw = Math.round(Math.min(w, h * want)), ch = Math.round(Math.min(h, w / want));
+  return {x: (w - cw) >> 1, y: (h - ch) >> 1, w: cw, h: ch};
+}
+function fitView() {
+  const w = video.videoWidth, h = video.videoHeight, box = $('view');
+  if (!w || !box.clientWidth) return;
+  const c = cropOf(w, h), k = Math.min(box.clientWidth / c.w, box.clientHeight / c.h);
+  video.style.width = c.w * k + 'px';
+  video.style.height = c.h * k + 'px';
+}
+function showRatio() { $('ratio').textContent = 'Rasio ' + ratio; fitView(); }
+$('ratio').onclick = () => {
+  if (counting) return;
+  const names = Object.keys(ratios);
+  ratio = names[(names.indexOf(ratio) + 1) % names.length];
+  try { localStorage.ratio = ratio; } catch {}
+  showRatio();
+};
+video.addEventListener('resize', fitView);
+const viewWatcher = new ResizeObserver(fitView);
+viewWatcher.observe($('view'));
+showRatio();
+
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
 async function press() {
@@ -229,30 +262,30 @@ async function cameraPhoto() {
 }
 const limit = (job, ms) => Promise.race([job, wait(ms).then(() => { throw new Error('timeout'); })]);
 
-function inspect(blob) {
-  return new Promise((done, fail) => {
-    const img = new Image(), url = URL.createObjectURL(blob);
-    img.onload = () => {
-      const {naturalWidth: w, naturalHeight: h} = img;
-      const thumb = thumbOf(img, w, h);
-      URL.revokeObjectURL(url);
-      done({w, h, thumb});
-    };
-    img.onerror = () => { URL.revokeObjectURL(url); fail(new Error('decode')); };
-    img.src = url;
-  });
+async function inspect(blob) {
+  const img = new Image(), url = URL.createObjectURL(blob);
+  try {
+    await new Promise((ok, no) => { img.onload = ok; img.onerror = no; img.src = url; });
+    const full = {w: img.naturalWidth, h: img.naturalHeight}, c = cropOf(full.w, full.h);
+    // Foto yang rasionya sudah pas dibiarkan utuh supaya kualitasnya tidak turun.
+    if (c.same) return {...full, full, thumb: thumbOf(img, full.w, full.h)};
+    return {...await draw(img, c), full};
+  } finally { URL.revokeObjectURL(url); }
 }
 
-async function videoFrame() {
-  const w = video.videoWidth, h = video.videoHeight;
+async function draw(source, c) {
+  const k = Math.min(1, Math.sqrt(16.7e6 / (c.w * c.h))); // batas ukuran kanvas di iPhone
+  const w = Math.floor(c.w * k), h = Math.floor(c.h * k);
   const canvas = document.createElement('canvas');
   canvas.width = w; canvas.height = h;
-  canvas.getContext('2d').drawImage(video, 0, 0);
+  canvas.getContext('2d').drawImage(source, c.x, c.y, c.w, c.h, 0, 0, w, h);
   const thumb = thumbOf(canvas, w, h);
   const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', .97));
   canvas.width = canvas.height = 0; // Safari lambat melepas memori kanvas besar
-  return blob && {blob, w, h, thumb};
+  if (!blob) throw new Error('encode');
+  return {blob, w, h, thumb};
 }
+const videoFrame = () => draw(video, cropOf(video.videoWidth, video.videoHeight)).catch(() => null);
 
 async function capture() {
   if (!video.videoWidth) return;
@@ -262,7 +295,7 @@ async function capture() {
   let shot, direct = false;
   try {
     shot = await cameraPhoto();
-    direct = !!shot && shot.w * shot.h >= video.videoWidth * video.videoHeight;
+    direct = !!shot && shot.full.w * shot.full.h >= video.videoWidth * video.videoHeight;
     if (!direct) shot = await videoFrame() || shot;
   } finally {
     video.play().catch(() => {});
